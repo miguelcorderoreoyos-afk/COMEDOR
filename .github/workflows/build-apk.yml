@@ -1,0 +1,44 @@
+name: Compilar APK Comedor Offline
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar codigo del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.4'
+
+      - name: Descargar modelo de voz espanol offline (Vosk)
+        run: |
+          mkdir -p app/src/main/assets
+          DOMINIO="https://alphacephei.com"
+          RUTA="vosk/models/vosk-model-small-es-0.42.zip"
+          curl -L -f -s -o "modelo.zip" "$DOMINIO/$RUTA"
+          unzip -q "modelo.zip"
+          mv vosk-model-small-es-0.42 app/src/main/assets/model-es
+          echo "es-0.42" > app/src/main/assets/model-es/uuid
+          rm "modelo.zip"
+
+      - name: Compilar APK Debug listo para instalar
+        run: gradle assembleDebug
+
+      - name: Subir APK generado
+        uses: actions/upload-artifact@v4
+        with:
+          name: Comedor-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
