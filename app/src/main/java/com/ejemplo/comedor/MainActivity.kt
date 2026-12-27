@@ -39,15 +39,11 @@ import org.vosk.android.SpeechService
 import org.vosk.android.StorageService
 import java.text.Normalizer
 import java.util.Locale
-
+import kotlin.system.exitProcess 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, RecognitionListener {
 
     private lateinit var tvEstadoVoz: TextView
     private lateinit var btnSalir: Button
-    private lateinit var tvVelocidad: TextView
-    private lateinit var sbVelocidad: SeekBar
-    private lateinit var tvPausa: TextView
-    private lateinit var sbPausa: SeekBar
     private lateinit var spNivel1: Spinner
     private lateinit var etNuevoNivel2: EditText
     private lateinit var btnAddNivel2: Button
@@ -75,27 +71,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
     private lateinit var tts: TextToSpeech
     private lateinit var audioManager: AudioManager
     private var toneGenerator: ToneGenerator? = null
+
     private var estaHablando = false
-
-    private val colaHabla = ArrayDeque<String>()
-    private var pitidoFinalPendiente = false
-
+    private var escuchaPausada = false
     private var velocidadVoz = 1.0f
     private var pausaEntreItemsMs = 300L
+    private val colaHabla = ArrayDeque<Pair<String, Int>>()
 
     private val audioReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             configurarEnrutamientoAudio()
         }
-    }
-
+    } 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_main)
 
         enlazarVistas()
-        configurarControlesAudio()
         configurarAudioYTTS()
         configurarSelectoresYBotones()
         solicitarPermisos()
@@ -104,10 +97,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
     private fun enlazarVistas() {
         tvEstadoVoz = findViewById(R.id.tvEstadoVoz)
         btnSalir = findViewById(R.id.btnSalir)
-        tvVelocidad = findViewById(R.id.tvVelocidad)
-        sbVelocidad = findViewById(R.id.sbVelocidad)
-        tvPausa = findViewById(R.id.tvPausa)
-        sbPausa = findViewById(R.id.sbPausa)
         spNivel1 = findViewById(R.id.spNivel1)
         etNuevoNivel2 = findViewById(R.id.etNuevoNivel2)
         btnAddNivel2 = findViewById(R.id.btnAddNivel2)
@@ -122,10 +111,27 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
         lvPersonas = findViewById(R.id.lvPersonas)
     }
 
-    private fun configurarControlesAudio() {
+    private fun configurarAudioYTTS() {
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val filter = IntentFilter().apply {
+            addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
+            addAction(Intent.ACTION_HEADSET_PLUG)
+        }
+        registerReceiver(audioReceiver, filter)
+        configurarEnrutamientoAudio()
+
+        toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+        tts = TextToSpeech(this, this)
+    } 
+    private fun configurarSelectoresYBotones() {
         val prefs = getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
         velocidadVoz = prefs.getFloat("velocidad_voz", 1.0f)
         pausaEntreItemsMs = prefs.getLong("pausa_ms", 300L)
+
+        val tvVelocidad = findViewById<TextView>(R.id.tvVelocidad)
+        val sbVelocidad = findViewById<SeekBar>(R.id.sbVelocidad)
+        val tvPausa = findViewById<TextView>(R.id.tvPausa)
+        val sbPausa = findViewById<SeekBar>(R.id.sbPausa)
 
         sbVelocidad.progress = ((velocidadVoz - 0.5f) * 10).toInt().coerceIn(0, 15)
         tvVelocidad.text = "Velocidad voz: ${String.format(Locale.US, "%.1f", velocidadVoz)}x"
@@ -153,22 +159,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
             override fun onStopTrackingTouch(seekBar: SeekBar?) {}
         })
-    }
 
-    private fun configurarAudioYTTS() {
-        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        val filter = IntentFilter().apply {
-            addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
-            addAction(Intent.ACTION_HEADSET_PLUG)
-        }
-        registerReceiver(audioReceiver, filter)
-        configurarEnrutamientoAudio()
-
-        toneGenerator = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
-        tts = TextToSpeech(this, this)
-    }
-
-    private fun configurarSelectoresYBotones() {
         val adapterN1 = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, opcionesNivel1)
         spNivel1.adapter = adapterN1
 
@@ -180,10 +171,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
 
         adapterPersonas = ArrayAdapter(this, android.R.layout.simple_list_item_1, listaPersonas)
         lvPersonas.adapter = adapterPersonas
-
-        spNivel1.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                spNivel1.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
                 cargarOpcionesNivel2()
+                iniciarEscuchaConGramatica()
             }
             override fun onNothingSelected(p0: AdapterView<*>?) {}
         }
@@ -191,6 +182,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
         spNivel2.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
                 cargarMesas()
+                actualizarBannerVoz()
             }
             override fun onNothingSelected(p0: AdapterView<*>?) {}
         }
@@ -205,20 +197,25 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
         btnAddNivel2.setOnClickListener {
             val nueva = etNuevoNivel2.text.toString().trim().uppercase()
             if (nueva.isEmpty()) return@setOnClickListener
-            val n1 = spNivel1.selectedItem.toString()
+            val n1 = spNivel1.selectedItem?.toString() ?: return@setOnClickListener
             guardarEnListaPrefs("N2_$n1", nueva)
             etNuevoNivel2.text.clear()
             cargarOpcionesNivel2(seleccionar = nueva)
+            iniciarEscuchaConGramatica()
         }
 
         btnDelNivel2.setOnClickListener {
             if (listaNivel2.isEmpty()) return@setOnClickListener
-            val n1 = spNivel1.selectedItem.toString()
-            val n2 = spNivel2.selectedItem.toString()
-            borrarDeListaPrefs("N2_$n1", n2)
-            cargarOpcionesNivel2()
+            val n1 = spNivel1.selectedItem?.toString() ?: return@setOnClickListener
+            val pos = spNivel2.selectedItemPosition
+            if (pos in listaNivel2.indices) {
+                val n2 = listaNivel2[pos]
+                borrarDeListaPrefs("N2_$n1", n2)
+                cargarOpcionesNivel2()
+                iniciarEscuchaConGramatica()
+                Toast.makeText(this, "Opción $n2 eliminada", Toast.LENGTH_SHORT).show()
+            }
         }
-
         btnAddMesa.setOnClickListener {
             if (listaNivel2.isEmpty()) {
                 Toast.makeText(this, "Primero añade una opción en Nivel 2", Toast.LENGTH_SHORT).show()
@@ -226,8 +223,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
             }
             val numMesa = etNuevaMesa.text.toString().trim()
             if (numMesa.isEmpty()) return@setOnClickListener
-            val n1 = spNivel1.selectedItem.toString()
-            val n2 = spNivel2.selectedItem.toString()
+            val n1 = spNivel1.selectedItem?.toString() ?: return@setOnClickListener
+            val posN2 = spNivel2.selectedItemPosition
+            if (posN2 !in listaNivel2.indices) return@setOnClickListener
+            val n2 = listaNivel2[posN2]
             val etiquetaMesa = "MESA $numMesa"
             guardarEnListaPrefs("MESAS_${n1}_$n2", etiquetaMesa)
             etNuevaMesa.text.clear()
@@ -235,36 +234,50 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
         }
 
         btnDelMesa.setOnClickListener {
-            if (listaMesas.isEmpty()) return@setOnClickListener
-            val n1 = spNivel1.selectedItem.toString()
-            val n2 = spNivel2.selectedItem.toString()
-            val mesa = spMesas.selectedItem.toString()
-            borrarDeListaPrefs("MESAS_${n1}_$n2", mesa)
-            cargarMesas()
+            if (listaMesas.isEmpty() || listaNivel2.isEmpty()) return@setOnClickListener
+            val n1 = spNivel1.selectedItem?.toString() ?: return@setOnClickListener
+            val posN2 = spNivel2.selectedItemPosition
+            val posMesa = spMesas.selectedItemPosition
+            if (posN2 in listaNivel2.indices && posMesa in listaMesas.indices) {
+                val n2 = listaNivel2[posN2]
+                val mesa = listaMesas[posMesa]
+                borrarDeListaPrefs("MESAS_${n1}_$n2", mesa)
+                cargarMesas()
+                Toast.makeText(this, "$mesa eliminada", Toast.LENGTH_SHORT).show()
+            }
         }
 
         btnAddPersona.setOnClickListener {
-            if (listaMesas.isEmpty()) {
+            if (listaMesas.isEmpty() || listaNivel2.isEmpty()) {
                 Toast.makeText(this, "Primero añade una mesa", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             val persona = etNuevaPersona.text.toString().trim()
             if (persona.isEmpty()) return@setOnClickListener
-            val n1 = spNivel1.selectedItem.toString()
-            val n2 = spNivel2.selectedItem.toString()
-            val mesa = spMesas.selectedItem.toString()
-            guardarEnListaPrefs("PERS_${n1}_${n2}_$mesa", persona)
-            etNuevaPersona.text.clear()
-            cargarPersonas()
+            val n1 = spNivel1.selectedItem?.toString() ?: return@setOnClickListener
+            val posN2 = spNivel2.selectedItemPosition
+            val posMesa = spMesas.selectedItemPosition
+            if (posN2 in listaNivel2.indices && posMesa in listaMesas.indices) {
+                val n2 = listaNivel2[posN2]
+                val mesa = listaMesas[posMesa]
+                guardarEnListaPrefs("PERS_${n1}_${n2}_$mesa", persona)
+                etNuevaPersona.text.clear()
+                cargarPersonas()
+            }
         }
 
         lvPersonas.setOnItemClickListener { _, _, position, _ ->
+            if (position !in listaPersonas.indices) return@setOnItemClickListener
             val persona = listaPersonas[position]
-            val n1 = spNivel1.selectedItem.toString()
-            val n2 = spNivel2.selectedItem.toString()
-            val mesa = spMesas.selectedItem.toString()
+            val n1 = spNivel1.selectedItem?.toString() ?: return@setOnItemClickListener
+            val posN2 = spNivel2.selectedItemPosition
+            val posMesa = spMesas.selectedItemPosition
+            if (posN2 !in listaNivel2.indices || posMesa !in listaMesas.indices) return@setOnItemClickListener
+            val n2 = listaNivel2[posN2]
+            val mesa = listaMesas[posMesa]
+
             AlertDialog.Builder(this)
-                .setTitle("Quitar elemento")
+                .setTitle("Quitar persona")
                 .setMessage("¿Quitar a $persona de $mesa?")
                 .setPositiveButton("Sí") { _, _ ->
                     borrarDeListaPrefs("PERS_${n1}_${n2}_$mesa", persona)
@@ -274,8 +287,29 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
                 .show()
         }
 
-        btnSalir.setOnClickListener { finishAndRemoveTask() }
+        btnSalir.setOnClickListener {
+            cerrarAppPorCompleto()
+        }
+
         cargarOpcionesNivel2()
+    }
+    private fun cerrarAppPorCompleto() {
+        colaHabla.clear()
+        try {
+            speechService?.stop()
+            speechService?.shutdown()
+            speechService = null
+        } catch (e: Exception) { e.printStackTrace() }
+        try {
+            if (::tts.isInitialized) {
+                tts.stop()
+                tts.shutdown()
+            }
+        } catch (e: Exception) { e.printStackTrace() }
+        finishAndRemoveTask()
+        Handler(Looper.getMainLooper()).postDelayed({
+            exitProcess(0)
+        }, 200)
     }
 
     private fun obtenerListaPrefs(clave: String): MutableList<String> {
@@ -306,92 +340,155 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
     }
 
     private fun cargarOpcionesNivel2(seleccionar: String? = null) {
-        val n1 = spNivel1.selectedItem.toString()
+        val n1 = spNivel1.selectedItem?.toString() ?: return
         listaNivel2.clear()
         listaNivel2.addAll(obtenerListaPrefs("N2_$n1"))
         adapterNivel2.notifyDataSetChanged()
-        if (seleccionar != null) {
-            val idx = listaNivel2.indexOf(seleccionar)
-            if (idx >= 0) spNivel2.setSelection(idx)
+        if (listaNivel2.isNotEmpty()) {
+            val idx = if (seleccionar != null) listaNivel2.indexOf(seleccionar).coerceAtLeast(0) else 0
+            spNivel2.setSelection(idx)
         }
         cargarMesas()
+        actualizarBannerVoz()
     }
 
     private fun cargarMesas(seleccionar: String? = null) {
         listaMesas.clear()
-        if (listaNivel2.isNotEmpty() && spNivel2.selectedItem != null) {
-            val n1 = spNivel1.selectedItem.toString()
-            val n2 = spNivel2.selectedItem.toString()
+        val posN2 = spNivel2.selectedItemPosition
+        if (listaNivel2.isNotEmpty() && posN2 in listaNivel2.indices) {
+            val n1 = spNivel1.selectedItem?.toString() ?: return
+            val n2 = listaNivel2[posN2]
             listaMesas.addAll(obtenerListaPrefs("MESAS_${n1}_$n2"))
         }
         adapterMesas.notifyDataSetChanged()
-        if (seleccionar != null) {
-            val idx = listaMesas.indexOf(seleccionar)
-            if (idx >= 0) spMesas.setSelection(idx)
+        if (listaMesas.isNotEmpty()) {
+            val idx = if (seleccionar != null) listaMesas.indexOf(seleccionar).coerceAtLeast(0) else 0
+            spMesas.setSelection(idx)
         }
         cargarPersonas()
     }
 
     private fun cargarPersonas() {
         listaPersonas.clear()
-        if (listaNivel2.isNotEmpty() && listaMesas.isNotEmpty() && spMesas.selectedItem != null) {
-            val n1 = spNivel1.selectedItem.toString()
-            val n2 = spNivel2.selectedItem.toString()
-            val mesa = spMesas.selectedItem.toString()
+        val posN2 = spNivel2.selectedItemPosition
+        val posMesa = spMesas.selectedItemPosition
+        if (listaNivel2.isNotEmpty() && listaMesas.isNotEmpty() && posN2 in listaNivel2.indices && posMesa in listaMesas.indices) {
+            val n1 = spNivel1.selectedItem?.toString() ?: return
+            val n2 = listaNivel2[posN2]
+            val mesa = listaMesas[posMesa]
             listaPersonas.addAll(obtenerListaPrefs("PERS_${n1}_${n2}_$mesa"))
         }
         adapterPersonas.notifyDataSetChanged()
+    }
+    private fun iniciarEscuchaConGramatica() {
+        val modeloActual = model ?: return
+        try {
+            speechService?.stop()
+            speechService?.shutdown()
+
+            val vocabulario = JSONArray()
+            val palabrasBase = listOf(
+                "parar", "seguir", "escucha",
+                "nivel", "uno", "dos", "desayuno", "comida", "merienda", "cena",
+                "mesa", "numero", "tres", "cuatro", "cinco", "seis", "siete",
+                "ocho", "nueve", "diez", "once", "doce", "trece", "catorce",
+                "quince", "dieciseis", "diecisiete", "dieciocho", "diecinueve",
+                "veinte", "veintiuno", "veintidos", "veintitres", "veinticuatro", "veinticinco"
+            )
+            for (p in palabrasBase) vocabulario.put(p)
+
+            for (n1 in opcionesNivel1) {
+                for (op in obtenerListaPrefs("N2_$n1")) {
+                    val norm = normalizarTexto(op)
+                    if (norm.isNotEmpty()) {
+                        vocabulario.put(norm)
+                        for (parte in norm.split(" ")) {
+                            if (parte.isNotBlank()) vocabulario.put(parte)
+                        }
+                    }
+                }
+            }
+            vocabulario.put("[unk]")
+
+            val recognizer = Recognizer(modeloActual, 16000.0f, vocabulario.toString())
+            speechService = SpeechService(recognizer, 16000.0f)
+            speechService?.startListening(this)
+            runOnUiThread { actualizarBannerVoz() }
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
     }
 
     override fun onResult(hypothesis: String?) {
         if (estaHablando || hypothesis.isNullOrEmpty()) return
         val texto = JSONObject(hypothesis).optString("text", "")
-        if (texto.isEmpty()) return
+        if (texto.isEmpty() || texto == "[unk]") return
 
         val cmd = normalizarTexto(texto)
-        runOnUiThread { actualizarBannerVoz("Escuchado: \"$texto\"") }
 
-        if (cmd.contains("nivel 1") || cmd.contains("nivel uno")) {
-            for ((index, opcion) in opcionesNivel1.withIndex()) {
-                if (cmd.contains(normalizarTexto(opcion))) {
-                    runOnUiThread {
-                        spNivel1.setSelection(index)
-                        cargarOpcionesNivel2()
-                    }
-                    hablarSecuencia(listOf("Nivel 1, $opcion"), conPitidoFinal = false)
-                    return
-                }
+        if (cmd.contains("parar escucha")) {
+            if (!escuchaPausada) {
+                escuchaPausada = true
+                hablarUnico("Escucha pausada", ToneGenerator.TONE_PROP_NACK)
             }
+            return
         }
 
-        if (cmd.contains("nivel 2") || cmd.contains("nivel dos")) {
-            val buscado = cmd.substringAfter("nivel 2").substringAfter("nivel dos").trim()
-            if (buscado.isNotEmpty()) {
-                for ((index, opcionN2) in listaNivel2.withIndex()) {
-                    val normOp = normalizarTexto(opcionN2)
-                    if (buscado.contains(normOp) || normOp.contains(buscado)) {
+        if (cmd.contains("seguir escucha")) {
+            if (escuchaPausada) {
+                escuchaPausada = false
+                hablarUnico("Escucha activada", ToneGenerator.TONE_PROP_ACK)
+            }
+            return
+        }
+
+        if (escuchaPausada) return
+
+        runOnUiThread { actualizarBannerVoz("Escuchado: \"$texto\"") }
+
+        if (cmd.contains("nivel 1") || cmd.contains("nivel uno") || cmd.contains("nivel 2") || cmd.contains("nivel dos")) {
+            val esNivel2 = cmd.contains("nivel 2") || cmd.contains("nivel dos")
+            if (!esNivel2) {
+                for ((index, opcion) in opcionesNivel1.withIndex()) {
+                    if (cmd.contains(normalizarTexto(opcion))) {
                         runOnUiThread {
-                            spNivel2.setSelection(index)
-                            cargarMesas()
+                            spNivel1.setSelection(index)
+                            cargarOpcionesNivel2()
                         }
-                        hablarSecuencia(listOf("Nivel 2, $opcionN2"), conPitidoFinal = false)
+                        hablarUnico("Nivel 1, $opcion")
                         return
                     }
                 }
-                hablarSecuencia(listOf("No encuentro $buscado en el nivel 2"), conPitidoFinal = false)
-                return
+            } else {
+                val buscado = cmd.substringAfter("nivel 2").substringAfter("nivel dos").trim()
+                if (buscado.isNotEmpty()) {
+                    for ((index, opcionN2) in listaNivel2.withIndex()) {
+                        val normOp = normalizarTexto(opcionN2)
+                        if (buscado.contains(normOp) || normOp.contains(buscado)) {
+                            runOnUiThread {
+                                spNivel2.setSelection(index)
+                                cargarMesas()
+                            }
+                            hablarUnico("Nivel 2, $opcionN2")
+                            return
+                        }
+                    }
+                    hablarUnico("No encuentro $buscado en nivel 2")
+                    return
+                }
             }
         }
 
         if (cmd.contains("mesa")) {
             val numeroMesa = extraerNumeroMesa(cmd)
             if (numeroMesa != null) {
-                val n1 = spNivel1.selectedItem.toString()
-                if (listaNivel2.isEmpty() || spNivel2.selectedItem == null) {
-                    hablarSecuencia(listOf("Selecciona primero una opción del nivel 2"), conPitidoFinal = false)
+                val n1 = spNivel1.selectedItem?.toString() ?: return
+                val posN2 = spNivel2.selectedItemPosition
+                if (listaNivel2.isEmpty() || posN2 !in listaNivel2.indices) {
+                    hablarUnico("Selecciona primero una opción del nivel 2")
                     return
                 }
-                val n2 = spNivel2.selectedItem.toString()
+                val n2 = listaNivel2[posN2]
                 val etiquetaMesa = "MESA $numeroMesa"
 
                 val idxMesa = listaMesas.indexOf(etiquetaMesa)
@@ -404,14 +501,61 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
 
                 val personas = obtenerListaPrefs("PERS_${n1}_${n2}_$etiquetaMesa")
                 if (personas.isEmpty()) {
-                    hablarSecuencia(listOf("Mesa $numeroMesa, vacía para $n2 en $n1"), conPitidoFinal = true)
+                    hablarUnico("Mesa $numeroMesa vacía para $n2")
                 } else {
-                    val secuencia = mutableListOf("Mesa $numeroMesa")
-                    secuencia.addAll(personas)
-                    hablarSecuencia(secuencia, conPitidoFinal = true)
+                    hablarListaConPitidos("Mesa $numeroMesa", personas)
                 }
             }
         }
+    }
+    private fun hablarUnico(mensaje: String, tono: Int = ToneGenerator.TONE_PROP_ACK) {
+        colaHabla.clear()
+        colaHabla.add(Pair(mensaje, tono))
+        iniciarColaHabla()
+    }
+
+    private fun hablarListaConPitidos(cabeceraMesa: String, personas: List<String>) {
+        colaHabla.clear()
+        colaHabla.add(Pair(cabeceraMesa, ToneGenerator.TONE_PROP_BEEP))
+        for (persona in personas) {
+            colaHabla.add(Pair(persona, ToneGenerator.TONE_PROP_BEEP))
+        }
+        colaHabla.add(Pair("", ToneGenerator.TONE_PROP_ACK))
+        iniciarColaHabla()
+    }
+
+    private fun iniciarColaHabla() {
+        estaHablando = true
+        speechService?.setPause(true)
+        procesarSiguienteDeCola()
+    }
+
+    private fun procesarSiguienteDeCola() {
+        if (colaHabla.isEmpty()) {
+            estaHablando = false
+            speechService?.setPause(false)
+            runOnUiThread { actualizarBannerVoz() }
+            return
+        }
+
+        val (texto, tipoTono) = colaHabla.removeFirst()
+
+        if (texto.isEmpty()) {
+            toneGenerator?.startTone(tipoTono, 250)
+            Handler(Looper.getMainLooper()).postDelayed({
+                procesarSiguienteDeCola()
+            }, 300)
+            return
+        }
+
+        runOnUiThread { actualizarBannerVoz("Diciendo: $texto") }
+        toneGenerator?.startTone(tipoTono, 160)
+
+        Handler(Looper.getMainLooper()).postDelayed({
+            val params = Bundle()
+            params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "ItemComedor")
+            tts.speak(texto, TextToSpeech.QUEUE_FLUSH, params, "ItemComedor")
+        }, pausaEntreItemsMs)
     }
 
     private fun extraerNumeroMesa(texto: String): String? {
@@ -420,7 +564,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
             "cuatro" to "4", "cinco" to "5", "seis" to "6", "siete" to "7",
             "ocho" to "8", "nueve" to "9", "diez" to "10", "once" to "11",
             "doce" to "12", "trece" to "13", "catorce" to "14", "quince" to "15",
-            "veinte" to "20", "treinta" to "30"
+            "dieciseis" to "16", "diecisiete" to "17", "dieciocho" to "18", "diecinueve" to "19",
+            "veinte" to "20", "veintiuno" to "21", "veintidos" to "22", "veintitres" to "23",
+            "veinticuatro" to "24", "veinticinco" to "25"
         )
         var procesado = texto
         for ((palabra, digito) in mapaNumeros) {
@@ -430,51 +576,12 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
         return match?.value
     }
 
-    private fun actualizarBannerVoz(extra: String = "") {
+    private fun actualizarBannerVoz(extra: String? = null) {
         val n1 = if (::spNivel1.isInitialized && spNivel1.selectedItem != null) spNivel1.selectedItem.toString() else ""
-        val n2 = if (listaNivel2.isNotEmpty() && spNivel2.selectedItem != null) spNivel2.selectedItem.toString() else "Sin Nivel 2"
-        tvEstadoVoz.text = "ACTIVO: $n1 > $n2\n$extra"
-    }
-
-    private fun hablarSecuencia(items: List<String>, conPitidoFinal: Boolean) {
-        estaHablando = true
-        speechService?.setPause(true)
-        colaHabla.clear()
-        colaHabla.addAll(items)
-        pitidoFinalPendiente = conPitidoFinal
-        procesarSiguienteDeCola()
-    }
-
-    private fun procesarSiguienteDeCola() {
-        if (colaHabla.isEmpty()) {
-            if (pitidoFinalPendiente) {
-                pitidoFinalPendiente = false
-                toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 300)
-                Handler(Looper.getMainLooper()).postDelayed({
-                    finalizarHabla()
-                }, 400)
-            } else {
-                finalizarHabla()
-            }
-            return
-        }
-
-        val siguienteTexto = colaHabla.removeFirst()
-        runOnUiThread { actualizarBannerVoz("Diciendo: $siguienteTexto") }
-
-        toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
-        Handler(Looper.getMainLooper()).postDelayed({
-            val params = Bundle()
-            params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, "ItemComedor")
-            tts.setSpeechRate(velocidadVoz)
-            tts.speak(siguienteTexto, TextToSpeech.QUEUE_FLUSH, params, "ItemComedor")
-        }, pausaEntreItemsMs)
-    }
-
-    private fun finalizarHabla() {
-        estaHablando = false
-        speechService?.setPause(false)
-        runOnUiThread { actualizarBannerVoz("Escuchando...") }
+        val posN2 = if (::spNivel2.isInitialized) spNivel2.selectedItemPosition else -1
+        val n2 = if (listaNivel2.isNotEmpty() && posN2 in listaNivel2.indices) listaNivel2[posN2] else "Sin Nivel 2"
+        val estadoBase = if (escuchaPausada) "EN PAUSA (Di 'Seguir escucha')" else (extra ?: "Escuchando...")
+        tvEstadoVoz.text = "ACTIVO: $n1 > $n2\n$estadoBase"
     }
 
     override fun onInit(status: Int) {
@@ -482,20 +589,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
             tts.language = Locale("es", "ES")
             tts.setSpeechRate(velocidadVoz)
             tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    estaHablando = true
-                    speechService?.setPause(true)
-                }
-
+                override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
                     Handler(Looper.getMainLooper()).post {
                         procesarSiguienteDeCola()
                     }
                 }
-
                 override fun onError(utteranceId: String?) {
                     Handler(Looper.getMainLooper()).post {
-                        finalizarHabla()
+                        procesarSiguienteDeCola()
                     }
                 }
             })
@@ -528,7 +630,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
         StorageService.unpack(this, "model-es", "model",
             { modeloCargado ->
                 this.model = modeloCargado
-                iniciarEscucha()
+                iniciarEscuchaConGramatica()
             },
             { exception ->
                 tvEstadoVoz.text = "ERROR MODELO: ${exception.message}"
@@ -536,20 +638,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
         )
     }
 
-    private fun iniciarEscucha() {
-        val modeloActual = model ?: return
-        speechService?.stop()
-        speechService?.shutdown()
-        val recognizer = Recognizer(modeloActual, 16000.0f)
-        speechService = SpeechService(recognizer, 16000.0f)
-        speechService?.startListening(this)
-        runOnUiThread { actualizarBannerVoz("Escuchando...") }
-    }
-
     override fun onPartialResult(hypothesis: String?) {}
     override fun onFinalResult(hypothesis: String?) { onResult(hypothesis) }
-    override fun onError(exception: Exception?) { if (!estaHablando) iniciarEscucha() }
-    override fun onTimeout() { if (!estaHablando) iniciarEscucha() }
+    override fun onError(exception: Exception?) { if (!estaHablando) iniciarEscuchaConGramatica() }
+    override fun onTimeout() { if (!estaHablando) iniciarEscuchaConGramatica() }
 
     @Suppress("DEPRECATION")
     private fun configurarEnrutamientoAudio() {
@@ -585,16 +677,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener, Recogniti
 
     @Suppress("DEPRECATION")
     override fun onDestroy() {
-        unregisterReceiver(audioReceiver)
-        speechService?.stop()
-        speechService?.shutdown()
-        if (::tts.isInitialized) {
-            tts.stop()
-            tts.shutdown()
-        }
-        toneGenerator?.release()
-        audioManager.stopBluetoothSco()
-        audioManager.mode = AudioManager.MODE_NORMAL
+        try { unregisterReceiver(audioReceiver) } catch (e: Exception) {}
+        try {
+            speechService?.stop()
+            speechService?.shutdown()
+        } catch (e: Exception) {}
+        try {
+            if (::tts.isInitialized) {
+                tts.stop()
+                tts.shutdown()
+            }
+        } catch (e: Exception) {}
+        try { toneGenerator?.release() } catch (e: Exception) {}
+        try {
+            audioManager.stopBluetoothSco()
+            audioManager.mode = AudioManager.MODE_NORMAL
+        } catch (e: Exception) {}
         super.onDestroy()
     }
 }
