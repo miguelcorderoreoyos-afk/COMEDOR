@@ -349,15 +349,19 @@ class ComedorVozService : Service(), TextToSpeech.OnInitListener, RecognitionLis
         enviarEstadoUI("ACTIVO: $nivel1Actual > $nivel2Actual\n$estado")
     }
 
-    private fun enviarEstadoUI(texto: String) {
+     private fun enviarEstadoUI(texto: String) {
         val i = Intent("COMEDOR_ESTADO_VOZ")
+        i.setPackage(packageName)
         i.putExtra("estado", texto)
         sendBroadcast(i)
     }
 
     private fun notificarCambioUI() {
-        sendBroadcast(Intent("COMEDOR_REFRESCAR_UI"))
+        val i = Intent("COMEDOR_REFRESCAR_UI")
+        i.setPackage(packageName)
+        sendBroadcast(i)
     }
+
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             tts.language = Locale("es", "ES")
