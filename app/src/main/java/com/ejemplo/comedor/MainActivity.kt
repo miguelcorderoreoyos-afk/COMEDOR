@@ -26,41 +26,6 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import java.util.Locale
 import kotlin.system.exitProcess
-class MainActivity : AppCompatActivity() {
-
-    private lateinit var tvEstadoVoz: TextView
-    private lateinit var btnSalir: Button
-    private lateinit var spNivel1: Spinner
-    private lateinit var etNuevoNivel2: EditText
-    private lateinit var btnAddNivel2: Button
-    private lateinit var btnDelNivel2: Button
-    private lateinit var spNivel2: Spinner
-    private lateinit var etNuevaMesa: EditText
-    private lateinit var btnAddMesa: Button
-    private lateinit var btnDelMesa: Button
-    private lateinit var spMesas: Spinner
-    private lateinit var etNuevaPersona: EditText
-    private lateinit var btnAddPersona: Button
-    private lateinit var lvPersonas: ListView
-
-    private val opcionesNivel1 = listOf("DESAYUNO", "COMIDA", "MERIENDA", "CENA")
-    private val listaNivel2 = mutableListOf<String>()
-    private val listaMesas = mutableListOf<String>()
-    private val listaPersonas = mutableListOf<String>()
-
-    private lateinit var adapterNivel2: ArrayAdapter<String>
-    private lateinit var adapterMesas: ArrayAdapter<String>
-    private lateinit var adapterPersonas: ArrayAdapter<String>
-
-    private val uiReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == "COMEDOR_ESTADO_VOZ") {
-                tvEstadoVoz.text = intent.getStringExtra("estado") ?: ""
-            } else if (intent?.action == "COMEDOR_REFRESCAR_UI") {
-                sincronizarDesdePrefs()
-            }
-        }
-    }
 
 class MainActivity : AppCompatActivity() {
 
@@ -97,7 +62,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -131,7 +95,6 @@ class MainActivity : AppCompatActivity() {
 
         solicitarPermisosYArrancar()
     }
-
     private fun configurarControles() {
         val prefs = getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
         var velocidadVoz = prefs.getFloat("velocidad_voz", 1.0f)
@@ -173,7 +136,6 @@ class MainActivity : AppCompatActivity() {
         spMesas.adapter = adapterMesas
         adapterPersonas = ArrayAdapter(this, android.R.layout.simple_list_item_1, listaPersonas)
         lvPersonas.adapter = adapterPersonas
-
         spNivel1.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p0: AdapterView<*>?, p1: View?, pos: Int, p3: Long) {
                 prefs.edit().putString("SEL_N1", opcionesNivel1[pos]).apply()
@@ -219,7 +181,6 @@ class MainActivity : AppCompatActivity() {
                 recargarServicioGramatica()
             }
         }
-
         btnAddMesa.setOnClickListener {
             if (listaNivel2.isEmpty()) return@setOnClickListener
             val numMesa = etNuevaMesa.text.toString().trim()
@@ -288,7 +249,6 @@ class MainActivity : AppCompatActivity() {
 
         cargarOpcionesNivel2()
     }
-
     private fun sincronizarDesdePrefs() {
         val prefs = getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
         val n1 = prefs.getString("SEL_N1", "DESAYUNO") ?: "DESAYUNO"
@@ -407,5 +367,3 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
-
-
