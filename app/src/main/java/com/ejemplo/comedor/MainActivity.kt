@@ -249,16 +249,20 @@ class MainActivity : AppCompatActivity() {
 
         cargarOpcionesNivel2()
     }
-    private fun sincronizarDesdePrefs() {
+     private fun sincronizarDesdePrefs() {
         val prefs = getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
         val n1 = prefs.getString("SEL_N1", "DESAYUNO") ?: "DESAYUNO"
         val n2 = prefs.getString("SEL_N2", "") ?: ""
         val mesa = prefs.getString("SEL_MESA", "") ?: ""
 
         val idxN1 = opcionesNivel1.indexOf(n1)
-        if (idxN1 >= 0 && spNivel1.selectedItemPosition != idxN1) spNivel1.setSelection(idxN1)
+        if (idxN1 >= 0 && spNivel1.selectedItemPosition != idxN1) {
+            spNivel1.setSelection(idxN1, false)
+        }
         cargarOpcionesNivel2(seleccionar = n2)
-        if (mesa.isNotEmpty()) cargarMesas(seleccionar = mesa)
+        if (mesa.isNotEmpty()) {
+            cargarMesas(seleccionar = mesa)
+        }
     }
 
     private fun obtenerListaPrefs(clave: String): MutableList<String> {
@@ -284,16 +288,16 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
             .edit().putString(clave, JSONArray(lista).toString()).apply()
     }
-
     private fun cargarOpcionesNivel2(seleccionar: String? = null) {
-        val n1 = spNivel1.selectedItem?.toString() ?: return
+        val prefs = getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
+        val n1 = prefs.getString("SEL_N1", spNivel1.selectedItem?.toString() ?: "DESAYUNO") ?: "DESAYUNO"
         listaNivel2.clear()
         listaNivel2.addAll(obtenerListaPrefs("N2_$n1"))
         adapterNivel2.notifyDataSetChanged()
-        val prefs = getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
         if (listaNivel2.isNotEmpty()) {
-            val idx = if (seleccionar != null) listaNivel2.indexOf(seleccionar).coerceAtLeast(0) else 0
-            spNivel2.setSelection(idx)
+            val buscado = seleccionar ?: prefs.getString("SEL_N2", "")
+            val idx = if (!buscado.isNullOrEmpty()) listaNivel2.indexOf(buscado).coerceAtLeast(0) else 0
+            spNivel2.setSelection(idx, false)
             prefs.edit().putString("SEL_N2", listaNivel2[idx]).apply()
         } else {
             prefs.edit().putString("SEL_N2", "").apply()
@@ -303,20 +307,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun cargarMesas(seleccionar: String? = null) {
         listaMesas.clear()
-        val posN2 = spNivel2.selectedItemPosition
-        if (listaNivel2.isNotEmpty() && posN2 in listaNivel2.indices) {
-            val n1 = spNivel1.selectedItem?.toString() ?: return
-            listaMesas.addAll(obtenerListaPrefs("MESAS_${n1}_${listaNivel2[posN2]}"))
+        val prefs = getSharedPreferences("ComedorDB", Context.MODE_PRIVATE)
+        val n1 = prefs.getString("SEL_N1", "DESAYUNO") ?: "DESAYUNO"
+        val n2 = prefs.getString("SEL_N2", "") ?: ""
+        if (listaNivel2.isNotEmpty() && n2.isNotEmpty()) {
+            listaMesas.addAll(obtenerListaPrefs("MESAS_${n1}_$n2"))
         }
         adapterMesas.notifyDataSetChanged()
         if (listaMesas.isNotEmpty()) {
             val idx = if (seleccionar != null) listaMesas.indexOf(seleccionar).coerceAtLeast(0) else 0
-            spMesas.setSelection(idx)
+            spMesas.setSelection(idx, false)
         }
         cargarPersonas()
     }
-
-    private fun cargarPersonas() {
+     private fun cargarPersonas() {
         listaPersonas.clear()
         val posN2 = spNivel2.selectedItemPosition
         val posMesa = spMesas.selectedItemPosition
@@ -367,3 +371,5 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+   
+
